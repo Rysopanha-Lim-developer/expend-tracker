@@ -93,7 +93,8 @@ export default function AuthPage({ mode, justRegistered = false }: { mode: AuthM
         </div>
 
         {notice && <p role="status">{notice}</p>}
-        <form className="auth-form" onSubmit={submitAuth}>
+        {/* method="post" keeps credentials out of the URL if JavaScript has not loaded. */}
+        <form className="auth-form" method="post" onSubmit={submitAuth}>
           {!isLogin && (
             <label className="auth-field" htmlFor="username">
               Username

@@ -10,7 +10,14 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000` in a browser. Use the bottom navigation to switch between Analyze, Add, and Account.
+Open `http://localhost:3000` in a browser.
+
+### Testing from a phone on the same Wi-Fi
+
+1. Find the laptop's LAN IP (`hostname -I` on Linux) and add it to `.env.local`: `ALLOWED_DEV_ORIGINS=192.168.x.x` (comma-separate several). Without this, Next.js blocks the page's JavaScript for other devices and the forms do nothing.
+2. Run `npm run dev -- -H 0.0.0.0` and open `http://<LAN IP>:3000` on the phone.
+
+Use `npm run dev` for this, not `npm start`: production builds mark auth cookies `Secure`, and phones discard Secure cookies on plain `http://` addresses, so sign-in appears to succeed and then returns to the login page. Deployed builds run on HTTPS, where this does not apply. Use the bottom navigation to switch between Analyze, Add, and Account.
 
 ## Current frontend phase
 
