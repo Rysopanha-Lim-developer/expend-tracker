@@ -10,6 +10,8 @@ const allowedDevOrigins = (process.env.ALLOWED_DEV_ORIGINS ?? "")
 
 const nextConfig: NextConfig = {
   allowedDevOrigins,
+  // Project instructions for AI agents live in CLAUDE.md; stop `next dev` generating AGENTS.md.
+  agentRules: false,
 };
 
 export default nextConfig;
