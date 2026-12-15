@@ -19,9 +19,10 @@ type Expense = {
 };
 
 const STORE_KEY = "moneyguard.expenses.v2";
-const LEGACY_STORE_KEY = "moneyguard.expenses.v1";
 const EDIT_DRAFT_KEY = "moneyguard.edit-draft.v1";
 const CURRENCY_KEY = "moneyguard.currency.v1";
+const ACTIVE_USER_KEY = "moneyguard.active-user";
+const userScopedKey = (key: string, userId: string | null) => userId ? `${key}:${userId}` : null;
 const categories = [
   { name: "Food", color: "#dce9bd", icon: "◒" },
   { name: "Transport", color: "#c8f36b", icon: "↗" },
@@ -63,17 +64,6 @@ const expenseSchema = z.object({
   note: z.string().max(140),
 });
 const expenseListSchema = z.array(expenseSchema);
-const legacyExpenseListSchema = z.array(
-  z.object({
-    id: z.string().min(1),
-    category: z.enum(["Food", "Transport", "Bills", "Shopping", "Health", "Other"]),
-    amount: z.number().positive().finite(),
-    currency: z.enum(["USD", "KHR"]),
-    date: localDateSchema,
-    note: z.string().max(140),
-  }),
-);
-
 const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -156,6 +146,7 @@ export default function TrackerApp({ route }: { route: TrackerRoute }) {
   const [currency, setCurrency] = useState<Currency>("USD");
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [ready, setReady] = useState(false);
+  const [userId, setUserId] = useState<string | null>(null);
   const [category, setCategory] = useState("");
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(today());
@@ -166,46 +157,59 @@ export default function TrackerApp({ route }: { route: TrackerRoute }) {
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
   useEffect(() => {
-    let storedExpenses: Expense[] = [];
-    let storedCurrency: Currency | null = null;
-    try {
-      const saved = localStorage.getItem(STORE_KEY);
-      if (saved) {
-        const parsed = expenseListSchema.safeParse(JSON.parse(saved));
-        if (parsed.success) storedExpenses = parsed.data;
-      } else {
-        const legacy = localStorage.getItem(LEGACY_STORE_KEY);
-        if (legacy) {
-          const parsed = legacyExpenseListSchema.safeParse(JSON.parse(legacy));
-          if (parsed.success) {
-            storedExpenses = parsed.data.map(({ amount, currency: itemCurrency, ...expense }) => ({
-              ...expense,
-              amountMinor: Math.round(amount * (itemCurrency === "USD" ? 100 : 1)),
-              currency: itemCurrency,
-            }));
+    let active = true;
+    async function loadUserExpenses() {
+      let resolvedUserId: string | null = null;
+      try {
+        resolvedUserId = localStorage.getItem(ACTIVE_USER_KEY);
+        if (!resolvedUserId) {
+          const response = await fetch("/api/auth/session");
+          if (response.ok) {
+            const session = await response.json();
+            if (typeof session.userId === "string") {
+              const sessionUserId: string = session.userId;
+              resolvedUserId = sessionUserId;
+              localStorage.setItem(ACTIVE_USER_KEY, sessionUserId);
+            }
           }
         }
+      } catch { /* Browser storage or the session endpoint may be unavailable. */ }
+
+      if (!active) return;
+      if (!resolvedUserId) {
+        setReady(true);
+        return;
       }
-      const last = localStorage.getItem(CURRENCY_KEY);
-      if (last === "USD" || last === "KHR") storedCurrency = last;
-    } catch {
-      /* Storage may be unavailable in private browsing. */
-    }
-    queueMicrotask(() => {
+
+      let storedExpenses: Expense[] = [];
+      let storedCurrency: Currency | null = null;
+      try {
+        const saved = localStorage.getItem(userScopedKey(STORE_KEY, resolvedUserId)!);
+        if (saved) {
+          const parsed = expenseListSchema.safeParse(JSON.parse(saved));
+          if (parsed.success) storedExpenses = parsed.data;
+        }
+        const last = localStorage.getItem(userScopedKey(CURRENCY_KEY, resolvedUserId)!);
+        if (last === "USD" || last === "KHR") storedCurrency = last;
+      } catch { /* Storage may be unavailable in private browsing. */ }
+      setUserId(resolvedUserId);
       setExpenses(storedExpenses);
       if (storedCurrency) setCurrency(storedCurrency);
       setReady(true);
-    });
+    }
+    void loadUserExpenses();
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    if (route !== "add") return;
+    const draftKey = userScopedKey(EDIT_DRAFT_KEY, userId);
+    if (route !== "add" || !draftKey) return;
     try {
-      const rawDraft = sessionStorage.getItem(EDIT_DRAFT_KEY);
+      const rawDraft = sessionStorage.getItem(draftKey);
       if (!rawDraft) return;
       const parsed = expenseSchema.safeParse(JSON.parse(rawDraft));
       if (!parsed.success) {
-        sessionStorage.removeItem(EDIT_DRAFT_KEY);
+        sessionStorage.removeItem(draftKey);
         return;
       }
       const draft = parsed.data;
@@ -218,19 +222,20 @@ export default function TrackerApp({ route }: { route: TrackerRoute }) {
         setCurrency(draft.currency);
       });
     } catch {
-      sessionStorage.removeItem(EDIT_DRAFT_KEY);
+      sessionStorage.removeItem(draftKey);
     }
-  }, [route]);
+  }, [route, userId]);
 
   useEffect(() => {
-    if (ready) {
+    const expensesKey = userScopedKey(STORE_KEY, userId);
+    if (ready && expensesKey) {
       try {
-        localStorage.setItem(STORE_KEY, JSON.stringify(expenses));
+        localStorage.setItem(expensesKey, JSON.stringify(expenses));
       } catch {
         /* Keep the session usable without storage. */
       }
     }
-  }, [expenses, ready]);
+  }, [expenses, ready, userId]);
 
   const range = ranges[period];
   const bucketBoundaries = useMemo(
@@ -270,7 +275,8 @@ export default function TrackerApp({ route }: { route: TrackerRoute }) {
   function chooseCurrency(next: Currency) {
     setCurrency(next);
     try {
-      localStorage.setItem(CURRENCY_KEY, next);
+      const key = userScopedKey(CURRENCY_KEY, userId);
+      if (key) localStorage.setItem(key, next);
     } catch {
       /* Preference remains in memory. */
     }
@@ -322,7 +328,8 @@ export default function TrackerApp({ route }: { route: TrackerRoute }) {
     setCategory("");
     setDate(today());
     setEditingId(null);
-    sessionStorage.removeItem(EDIT_DRAFT_KEY);
+    const draftKey = userScopedKey(EDIT_DRAFT_KEY, userId);
+    if (draftKey) sessionStorage.removeItem(draftKey);
     setMessage(
       editingId
         ? "Expense updated on this device."
@@ -338,14 +345,16 @@ export default function TrackerApp({ route }: { route: TrackerRoute }) {
   }
 
   function editExpense(expense: Expense) {
-    sessionStorage.setItem(EDIT_DRAFT_KEY, JSON.stringify(expense));
+    const draftKey = userScopedKey(EDIT_DRAFT_KEY, userId);
+    if (draftKey) sessionStorage.setItem(draftKey, JSON.stringify(expense));
     setMessage("");
     setMessageIsSuccess(false);
     router.push("/add");
   }
 
   function startNewExpense() {
-    sessionStorage.removeItem(EDIT_DRAFT_KEY);
+    const draftKey = userScopedKey(EDIT_DRAFT_KEY, userId);
+    if (draftKey) sessionStorage.removeItem(draftKey);
     setEditingId(null);
     setCategory("");
     setAmount("");
@@ -354,6 +363,14 @@ export default function TrackerApp({ route }: { route: TrackerRoute }) {
     setMessage("");
     setMessageIsSuccess(false);
     router.push("/add");
+  }
+
+  async function signOut() {
+    try { await fetch("/api/auth/logout", { method: "POST" }); } catch { /* Clear local session state either way. */ }
+    try { localStorage.removeItem(ACTIVE_USER_KEY); } catch { /* Storage may be unavailable. */ }
+    setUserId(null);
+    setExpenses([]);
+    router.replace("/login");
   }
 
   return (
@@ -602,7 +619,8 @@ export default function TrackerApp({ route }: { route: TrackerRoute }) {
             <Link className="back-link" href="/analyze" onClick={() => {
               setMessage("");
               setEditingId(null);
-              sessionStorage.removeItem(EDIT_DRAFT_KEY);
+              const draftKey = userScopedKey(EDIT_DRAFT_KEY, userId);
+              if (draftKey) sessionStorage.removeItem(draftKey);
             }}>
               ← <span>Back to overview</span>
             </Link>
@@ -725,8 +743,7 @@ export default function TrackerApp({ route }: { route: TrackerRoute }) {
                 <Icon name="arrow" />
               </button>
               <p className="privacy-hint">
-                Saved on this device for now. Account sync will be connected
-                with Supabase.
+                Saved on this device under your signed-in account. Server sync is planned next.
               </p>
             </form>
           </section>
@@ -748,7 +765,7 @@ export default function TrackerApp({ route }: { route: TrackerRoute }) {
                 </span>
                 <div>
                   <b>Personal tracker</b>
-                  <p>Local preview · Supabase sign-in coming next</p>
+                  <p>Signed in · Expenses are saved separately for this account on this device.</p>
                 </div>
               </div>
               <div className="settings-row">
@@ -777,6 +794,13 @@ export default function TrackerApp({ route }: { route: TrackerRoute }) {
                   <p>Install from your browser menu on Android or desktop.</p>
                 </div>
                 <span className="install-tag">PWA ready</span>
+              </div>
+              <div className="settings-row">
+                <div>
+                  <b>Sign out</b>
+                  <p>End this browser session.</p>
+                </div>
+                <button className="outline-button" onClick={() => void signOut()}>Sign out</button>
               </div>
               <div className="settings-row danger-row">
                 <div>

@@ -1,9 +1,15 @@
-export default function LoginPage() {
-  return (
-    <main className="login-page">
-      <p className="eyebrow">MONEYGUARD</p>
-      <h1>Sign in<span className="lime">.</span></h1>
-      <p className="subhead">Account sign-in will be available when Supabase authentication is connected.</p>
-    </main>
-  );
+import type { Metadata } from "next";
+import AuthPage from "../auth-page";
+
+export const metadata: Metadata = {
+  title: "Sign in | MoneyGuard",
+};
+
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ registered?: string | string[] }>;
+}) {
+  const { registered } = await searchParams;
+  return <AuthPage mode="login" justRegistered={registered === "1"} />;
 }

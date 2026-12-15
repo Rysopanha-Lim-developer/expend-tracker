@@ -20,4 +20,6 @@ Open `http://localhost:3000` in a browser. Use the bottom navigation to switch b
 - Expense records and the last-used currency are stored in this browser's local storage as a temporary frontend preview.
 - A PWA manifest, icon, and service worker are included for Android and desktop installation support.
 
-Supabase authentication and database persistence are not connected yet. The local browser storage is not shared between browsers or devices and is not a substitute for the planned Supabase-backed account storage.
+Email and six-digit password registration/login now use Supabase Postgres. Access tokens use HttpOnly cookies, and refresh tokens are stored as hashes in the user row and rotated by the refresh route. Expense records still use browser storage, namespaced by signed-in user ID, until the expense API and server sync are implemented. Configure `DB_URL`, `DB_SSL_CA`, and `JWT_SECRET` in a server-only environment before using database-backed auth.
+
+Login and registration are rate limited in Postgres (`public.login_attempts`, created by `db/migrations/002_login_attempts.sql`): 5 failed logins per email and 20 per IP within 15 minutes lock that key for 15 minutes, and registration allows 5 attempts per IP per hour. Apply the migration before running the app.
